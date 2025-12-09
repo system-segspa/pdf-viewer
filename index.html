@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Secure Document Viewer</title>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.min.js"></script>
+  <style>
+    body { background-color: #525659; margin: 0; padding-top: 60px; display: flex; flex-direction: column; align-items: center; font-family: sans-serif; }
+    #toolbar { width: 100%; height: 50px; background: #333; color: white; display: flex; align-items: center; justify-content: space-between; position: fixed; top: 0; left: 0; z-index: 1000; box-shadow: 0 2px 5px rgba(0,0,0,0.5); }
+    #pdf-container { width: 95%; max-width: 900px; padding-bottom: 50px; }
+    .pdf-page { margin-bottom: 20px; box-shadow: 0 4px 8px rgba(0,0,0,0.3); }
+    canvas { display: block; width: 100%; height: auto; background: white; }
+    #loader { color: white; margin: 100px; font-size: 18px; }
+  </style>
+</head>
+<body>
+
+  <div id="toolbar">
+    <div id="title">Loading...</div>
+  </div>
+
+  <div id="loader">Fetching secure document data from server...</div>
+  <div id="pdf-container"></div>
+
+  <script>
+    // --- CONFIGURE THIS ---
+    // 1. Get this ID from your Apps Script Deploy -> Manage Deployments -> Deployment ID
+    const SCRIPT_ID = 'YOUR_APPS_SCRIPT_DEPLOYMENT_ID'; 
+
+    // 2. Setup PDF.js Worker
+    pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.4.120/pdf.worker.min.js';
+
+    // 3. Load the remote Apps Script API bridge
+    function loadScriptBridge() {
+      if (document.getElementById('script-bridge')) return;
+      var script = document.createElement('script');
+      script.id = 'script-bridge';
+      script.src = `https://script.google.com/macros/s/${SCRIPT_ID}/exec`;
+      document.head.appendChild(script);
+      script.onload = initiateDataFetch;
+    }
+
+    // 4. Extract URL Parameters (file ID and token)
+    function getParams() {
+      const urlParams = new URLSearchParams(window.location.search);
+      return {
+        fileId: urlParams.get('file'),
+        token: urlParams.get('token')
+      };
+    }
+
+    // 5. Call the Apps Script function (google.script.run)
+    function initiateDataFetch() {
+      const { fileId, token } = getParams();
+      
+      if (!fileId || !token) {
+        document.getElementById('loader').innerHTML = 'Error: Missing file ID or token in URL.';
+        return;
+      }
+      
+      // 'google.script.run' is the only way to talk to the Apps Script server
+      google.script.run
+        .withSuccessHandler(renderPdf)
+        .withFailureHandler(handleError)
+        .getPDFData(fileId, token); // Calls the function we defined in GAS
+    }
+
+    // 6. Handle Errors
+    function handleError(error) {
+      document.getElementById('loader').innerHTML = 'Error fetching data: ' + error.message;
+    }
+
+    // 7. Render the PDF onto the Canvas
+    function renderPdf(base64Data) {
+      document.getElementById('loader').style.display = 'none';
+      if (!base64Data || base64Data.startsWith('Error:')) {
+         document.getElementById('pdf-container').innerHTML = `<div id="loader">${base64Data}</div>`;
+         return;
+      }
+      
+      const pdfData = atob(base64Data);
+      const loadingTask = pdfjsLib.getDocument({data: pdfData});
+      
+      loadingTask.promise.then(function(pdf) {
+        document.getElementById('title').textContent = 'Document Loaded';
+        const container = document.getElementById('pdf-container');
+        
+        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+          pdf.getPage(pageNum).then(function(page) {
+            const scale = 1.5;
+            const viewport = page.getViewport({scale: scale});
+            
+            const canvas = document.createElement('canvas');
+            canvas.className = 'pdf-page';
+            const context = canvas.getContext('2d');
+            canvas.height = viewport.height;
+            canvas.width = viewport.width;
+
+            container.appendChild(canvas);
+
+            const renderContext = { canvasContext: context, viewport: viewport };
+            page.render(renderContext);
+          });
+        }
+      }, handleError);
+    }
+    
+    window.onload = loadScriptBridge;
+  </script>
+</body>
+</html>
